@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Connect IQ
+developer_key.der
+bin/
+*.prg
+
+# Font build inputs (re-fetched by tools/gen_fonts.py)
+tools/*.ttf
+tools/codepoints.txt
