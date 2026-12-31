@@ -2,8 +2,8 @@
 """Render the README preview + launcher icon from the real watch-face assets.
 
 Reads the compiled .fnt advance tables (so text widths match the watch
-exactly) and the compiled icon sheet, then lays everything out at 2x scale
-with the same coordinates as source/WatchFaceView.mc.
+exactly), draws with the same DM Sans statics the generator produced, and
+mirrors source/WatchFaceView.mc coordinates at 2x scale.
 
 Outputs:
   assets/preview.png                    (780x780 face mockup)
@@ -11,14 +11,13 @@ Outputs:
 
 Usage:  python tools/preview.py
 """
-import math
 import os
-import re
 
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FONT_TTF = os.path.join(ROOT, "tools", "cinzel-500.ttf")
+TIME_TTF = os.path.join(ROOT, "tools", "dmsans-500-40.ttf")   # wght 500
+TEXT_TTF = os.path.join(ROOT, "tools", "dmsans-460-14.ttf")   # wght 460
 ICON_SHEET = os.path.join(ROOT, "resources", "fonts", "icons_0.png")
 ICON_FNT = os.path.join(ROOT, "resources", "fonts", "icons.fnt")
 
@@ -32,6 +31,7 @@ GLYPHS = {
     "WIND": 0xE3DD,
     "HEART": 0xE87D,
     "BATTERY": 0xE1A4,
+    "STEPS": 0xE61A,
 }
 
 BG = (10, 10, 12)
@@ -39,10 +39,10 @@ PRIMARY = (234, 232, 227)
 SECONDARY = (154, 150, 140)
 DIM = (110, 108, 102)
 GOLD = (201, 169, 106)
-TRACK = (58, 58, 66)
+TRACK = (50, 50, 58)
 
-S = 2  # preview scale: 1 device px -> 2 image px
-CX = 195  # device units
+S = 2        # preview scale: 1 device px -> 2 image px
+CX = 195     # device units
 
 
 def load_adv(fnt_name):
@@ -60,10 +60,6 @@ def width(s, adv):
     return sum(adv[c] for c in s)
 
 
-def font(px):
-    return ImageFont.truetype(FONT_TTF, px)
-
-
 def icon(cp, rgb=GOLD):
     """Crop one glyph out of the compiled icon sheet, tinted, scaled 2x."""
     codepoint = cp if isinstance(cp, int) else GLYPHS[cp]
@@ -73,8 +69,7 @@ def icon(cp, rgb=GOLD):
             x, w = int(parts["x"]), int(parts["width"])
             break
     sheet = Image.open(ICON_SHEET).convert("L")
-    glyph = sheet.crop((x, 0, x + w, ICON_CELL_SIZE)).resize(
-        (w * S, ICON_CELL_SIZE * S), Image.LANCZOS)
+    glyph = sheet.crop((x, 0, x + w, 28)).resize((w * S, 56), Image.LANCZOS)
     img = Image.new("RGBA", glyph.size, rgb + (0,))
     img.putalpha(glyph)
     return img
@@ -84,12 +79,16 @@ def icon_width(cp):
     codepoint = cp if isinstance(cp, int) else GLYPHS[cp]
     for line in open(ICON_FNT, encoding="utf-8"):
         if line.startswith(f"char id={codepoint} "):
-            parts = dict(p.split("=") for p in line.split()[1:])
-            return int(parts["xadvance"])
-    return 0
+            return int(line.split()[1].split("=")[1])
+    return 28
 
 
-ICON_CELL_SIZE = icon_width("SUN") if icon_width("SUN") else 28
+def f_time(px):
+    return ImageFont.truetype(TIME_TTF, px)
+
+
+def f_text(px):
+    return ImageFont.truetype(TEXT_TTF, px)
 
 
 def launcher_icon():
@@ -97,7 +96,7 @@ def launcher_icon():
     d = ImageDraw.Draw(bmp)
     d.ellipse((1, 1, 78, 78), fill=BG)
     d.ellipse((0, 0, 79, 79), outline=(28, 28, 32), width=1)
-    d.text((40, 39), "N", font=font(42), anchor="mm", fill=GOLD)
+    d.text((40, 38), "N", font=f_time(40), anchor="mm", fill=GOLD)
     out = os.path.join(ROOT, "resources", "drawables", "launcher_icon.png")
     bmp.save(out)
     print("launcher_icon.png (80x80)")
@@ -107,77 +106,62 @@ def preview():
     img = Image.new("RGBA", (780, 780), BG + (255,))
     d = ImageDraw.Draw(img)
 
+    a_time = load_adv("time.fnt")
     a_small = load_adv("small.fnt")
     a_date = load_adv("date.fnt")
-    f_time = font(112 * S)
-    f_small = font(22 * S)
-    f_date = font(26 * S)
+    ftime = f_time(112 * S)
+    fsmall = f_text(22 * S)
+    fdate = f_text(26 * S)
 
-    # step ring: track + progress arc (8,240 / 10,000 = 82.4% -> exact sweep)
-    d.ellipse((22, 22, 758, 758), outline=TRACK, width=6)
+    # thin champagne-gold step ring (8,240 / 10,000 = 82.4% exact sweep)
+    d.ellipse((26, 26, 754, 754), outline=TRACK, width=4)
     sweep = round(8240 / 10000 * 360)
-    d.arc((22, 22, 758, 758), start=-90, end=-90 + sweep, fill=GOLD, width=6)
+    d.arc((26, 26, 754, 754), start=-90, end=-90 + sweep, fill=GOLD, width=4)
 
-    # date
-    d.text((CX * S, 64 * S), "THU \u00B7 DEC 31", font=f_date, anchor="mm",
+    # date, small uppercase sans at the top
+    d.text((CX * S, 64 * S), "THU \u00B7 DEC 31", font=fdate, anchor="mm",
            fill=SECONDARY)
 
-    # main time (12-hour)
-    d.text((CX * S, 150 * S), "10:09", font=f_time, anchor="mm", fill=PRIMARY)
-
-    # seconds + SEC cue, glued under the time (45 secondary, SEC dim)
-    sec_text = "45"
-    cue_text = "SEC"
-    sec_w = width(sec_text, a_small)
-    cue_w = width(cue_text, a_small)
-    sec_gap = 6
-    sec_start = CX * S - (sec_w + sec_gap + cue_w) * S / 2
-    d.text((sec_start, 220 * S), sec_text, font=f_small, anchor="lm",
-           fill=SECONDARY)
-    d.text((sec_start + (sec_w + sec_gap) * S, 220 * S), cue_text,
-           font=f_small, anchor="lm", fill=DIM)
-
-    # steps line: "8,240 / 10,000 STEPS" — one row, optically centred
-    steps_text = "8,240"
-    slash_text = "/"
-    goal_text = "10,000"
-    label_text = "STEPS"
-    steps_w = width(steps_text, a_small)
-    slash_w = width(slash_text, a_small)
-    goal_w = width(goal_text, a_small)
-    label_w = width(label_text, a_small)
-    total_w = steps_w + 8 + slash_w + 6 + goal_w + 10 + label_w
-    x_cur = CX * S - total_w * S / 2
-    y_steps = 252 * S
-    d.text((x_cur, y_steps), steps_text, font=f_small, anchor="lm",
-           fill=PRIMARY)
-    x_cur += (steps_w + 8) * S
-    d.text((x_cur, y_steps), slash_text, font=f_small, anchor="lm", fill=GOLD)
-    x_cur += (slash_w + 6) * S
-    d.text((x_cur, y_steps), goal_text, font=f_small, anchor="lm",
-           fill=SECONDARY)
-    x_cur += (goal_w + 10) * S
-    d.text((x_cur, y_steps), label_text, font=f_small, anchor="lm",
+    # big time + seconds sitting on its baseline, to the right
+    time_text = "10:09"
+    time_w = width(time_text, a_time)
+    d.text((CX * S, 150 * S), time_text, font=ftime, anchor="mm", fill=PRIMARY)
+    sec_x = (CX + time_w / 2 + 6) * S
+    d.text((sec_x, (150 + 33) * S), "45", font=fsmall, anchor="lm",
            fill=SECONDARY)
 
-    # bottom row: heart + HR · sun + °C · battery + level
+    # footprint icon + step count
+    steps_str = "8,240"
+    steps_y = 252 * S
+    gap = 5 * S
+    steps_w = width(steps_str, a_date)
+    start_x = CX - (28 + gap / S + steps_w) / 2.0
+    ic = icon("STEPS")
+    img.alpha_composite(ic, (round(start_x * S), (252 - 2) * S - 14 * S))
+    d.text(((start_x + 28 + gap / S) * S, steps_y), steps_str, font=fdate,
+           anchor="lm", fill=PRIMARY)
+
+    # bottom row: heart + HR · sun + degC · battery + level (evenly spaced,
+    # then optically shifted like source/WatchFaceView.mc)
     values = [("HEART", "72"), ("SUN", "23\u00B0"), ("BATTERY", "87")]
     icon_gap = 8
-    cluster_gap = 20
-    ws = [ICON_CELL_SIZE + icon_gap + width(v, a_date) for _, v in values]
+    cluster_gap = 14
+    ws = [28 + icon_gap + width(v, a_date) for _, v in values]
     total = sum(ws) + 2 * cluster_gap
-    start = (2 * CX - total) / 2.0
-    x1 = start + ws[0] / 2.0
+    row_start = (2 * CX - total) / 2.0
+    x1 = row_start + ws[0] / 2.0
     x2 = x1 + ws[0] / 2.0 + cluster_gap + ws[1] / 2.0
     x3 = x2 + ws[1] / 2.0 + cluster_gap + ws[2] / 2.0
+    x1 += 6
+    x2 += 8
+    x3 += 6
 
     def cluster(cx_dev, glyph, value):
-        icw = ICON_CELL_SIZE
         vw = width(value, a_date)
-        x0 = cx_dev - (icw + icon_gap + vw) / 2
+        x0 = cx_dev - (28 + icon_gap + vw) / 2
         ic = icon(glyph)
-        img.alpha_composite(ic, (round(x0 * S), 298 * S - 14 * S))
-        d.text(((x0 + icw + icon_gap) * S, 300 * S), value, font=f_date,
+        img.alpha_composite(ic, (round(x0 * S), (314 - 2) * S - 14 * S))
+        d.text(((x0 + 28 + icon_gap) * S, 314 * S), value, font=fdate,
                anchor="lm", fill=PRIMARY)
 
     cluster(x1, "HEART", "72")

@@ -2,13 +2,13 @@
 """Regenerate the Noir watch-face fonts (BMFont .fnt + PNG sheets).
 
 Fonts produced:
-  - time.fnt    -- Cinzel digits + ":" at 104 px (large display time)
-  - date.fnt    -- Cinzel caps/digits/punctuation at 26 px (date, values)
-  - small.fnt   -- Cinzel alphabet at 22 px (seconds, steps, labels)
+  - time.fnt    -- DM Sans digits + ":" at 112 px (large display time)
+  - date.fnt    -- DM Sans caps/digits/punctuation at 26 px (date, values)
+  - small.fnt   -- DM Sans alphabet at 22 px (seconds)
   - icons.fnt   -- bespoke thin-line icons at 28 px, drawn here with the
-                   same 2 px stroke language as the dial ring and ticks:
+                   same 2 px stroke language as the dial ring:
                    sun / partly / cloud / rain / snow / storm / wind /
-                   heart / battery
+                   heart / battery / footprints
 
 Output is the AngelCode BMFont text format plus one sprite-sheet PNG per font,
 which the Connect IQ resource compiler accepts via resources/fonts/fonts.xml
@@ -28,10 +28,11 @@ import urllib.request
 
 from PIL import Image, ImageDraw, ImageFont
 
-CINZEL_VAR_URL = (
-    "https://github.com/google/fonts/raw/main/ofl/cinzel/Cinzel%5Bwght%5D.ttf"
+DM_SANS_VAR_URL = (
+    "https://github.com/google/fonts/raw/main/ofl/dmsans/"
+    "DMSans%5Bopsz%2Cwght%5D.ttf"
 )
-CINZEL_OFL_URL = "https://github.com/google/fonts/raw/main/ofl/cinzel/OFL.txt"
+DM_SANS_OFL_URL = "https://github.com/google/fonts/raw/main/ofl/dmsans/OFL.txt"
 
 OUT = "resources/fonts"
 TOOLS = "tools"
@@ -41,11 +42,12 @@ SRC = "source"
 CHARS_TIME = "0123456789:"
 CHARS_TEXT = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 \u00B7/:.,%\u00B0"
 
-SIZES = {
-    "time":  (112, CHARS_TIME, "Cinzel"),
-    "date":  (26,  CHARS_TEXT, "CinzelDate"),
-    "small": (22,  CHARS_TEXT, "CinzelSmall"),
-}
+# (name, size, face label, weight, optical size)
+SIZES = [
+    ("time",  112, "DMSans",      500, 40),  # large display numerals
+    ("date",  26,  "DMSansDate",  460, 14),  # date line + data values
+    ("small", 22,  "DMSansSmall", 460, 14),  # seconds
+]
 
 # Icon glyphs: (module constant, private-use codepoint, tl;dr comment).
 # Codepoints are free choices; they only need to match source/Glyphs.mc.
@@ -59,6 +61,7 @@ ICON_LIST = [
     ("WIND",    0xE3DD, "wind"),
     ("HEART",   0xE87D, "heart rate"),
     ("BATTERY", 0xE1A4, "battery"),
+    ("STEPS",   0xE61A, "footprints / steps"),
 ]
 
 ICON_CELL = 28          # square cell per glyph (advance = cell size)
@@ -68,25 +71,25 @@ B = (0, 0, 0)           # black background -> transparent after channel mapping
 W = (255, 255, 255)     # white ink
 
 
-def ensure_cinzel(weight=500):
-    """Download the Cinzel variable font and pin the requested weight."""
+def ensure_dmsans(weight=500, opsz=40):
+    """Download the DM Sans variable font, pin weight + optical size."""
     os.makedirs(TOOLS, exist_ok=True)
-    static = os.path.join(TOOLS, f"cinzel-{weight}.ttf")
+    static = os.path.join(TOOLS, f"dmsans-{weight}-{opsz}.ttf")
     if os.path.exists(static):
         return static
 
-    raw = os.path.join(TOOLS, "cinzel-var.ttf")
+    raw = os.path.join(TOOLS, "dmsans-var.ttf")
     if not os.path.exists(raw):
-        print(f"Downloading Cinzel (OFL 1.1) {CINZEL_VAR_URL}")
-        urllib.request.urlretrieve(CINZEL_VAR_URL, raw)
+        print(f"Downloading DM Sans (OFL 1.1) {DM_SANS_VAR_URL}")
+        urllib.request.urlretrieve(DM_SANS_VAR_URL, raw)
         print(f"  saved {raw} ({os.path.getsize(raw) // 1024} KB)")
 
     from fontTools.ttLib import TTFont
     from fontTools.varLib.instancer import instantiateVariableFont
 
-    print(f"Instantiating Cinzel wght={weight} ...")
+    print(f"Instantiating DM Sans wght={weight} opsz={opsz} ...")
     vf = TTFont(raw)
-    static_font = instantiateVariableFont(vf, {"wght": weight})
+    static_font = instantiateVariableFont(vf, {"wght": weight, "opsz": opsz})
     static_font.save(static)
     return static
 
@@ -362,6 +365,19 @@ def draw_battery(d):
     stamp(d, f)
 
 
+def draw_steps(d):
+    def f(md, s):
+        # two staggered footprints walking up-right; clear toe separation
+        for (fx, fy) in ((16, 7), (6, 14)):
+            md.rounded_rectangle((fx * s, fy * s, (fx + 5) * s, (fy + 10) * s),
+                                 radius=2.5 * s, outline=255, width=s)
+            for i in range(5):
+                tx = fx + 0.4 + i * 1.05
+                md.ellipse(((tx - 0.7) * s, (fy - 3.4) * s,
+                            (tx + 0.7) * s, (fy - 2.0) * s), fill=255)
+    stamp(d, f)
+
+
 ICON_DRAWERS = {
     "SUN": draw_sun,
     "PARTLY": draw_partly,
@@ -372,6 +388,7 @@ ICON_DRAWERS = {
     "WIND": draw_wind,
     "HEART": draw_heart,
     "BATTERY": draw_battery,
+    "STEPS": draw_steps,
 }
 
 
@@ -426,15 +443,12 @@ def fonts_xml(entries):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--weight", type=int, default=500)
-    args = parser.parse_args()
-
-    cinzel = ensure_cinzel(args.weight)
-    check_coverage(cinzel, CHARS_TIME + CHARS_TEXT)
-    for name, (size, chars, face) in SIZES.items():
-        print(f"Building {name} ({size}px) ...")
-        build_sheet(chars, size, OUT, name, face, cinzel)
+    for name, size, face, weight, opsz in SIZES:
+        print(f"Building {name} ({size}px, wght {weight}) ...")
+        font_path = ensure_dmsans(weight, opsz)
+        check_coverage(font_path, CHARS_TIME + CHARS_TEXT)
+        build_sheet(CHARS_TIME if name == "time" else CHARS_TEXT,
+                    size, OUT, name, face, font_path)
 
     print(f"Building bespoke line icons ({ICON_CELL}px cells) ...")
     build_icon_sheet()
@@ -448,10 +462,10 @@ def main():
         ]))
     print("Wrote resources/fonts/fonts.xml")
 
-    ofl_path = os.path.join(OUT, "OFL-Cinzel.txt")
+    ofl_path = os.path.join(OUT, "OFL-DMSans.txt")
     if not os.path.exists(ofl_path):
-        print("Downloading Cinzel license ...")
-        urllib.request.urlretrieve(CINZEL_OFL_URL, ofl_path)
+        print("Downloading DM Sans license ...")
+        urllib.request.urlretrieve(DM_SANS_OFL_URL, ofl_path)
     print(f"License: {ofl_path}")
 
 

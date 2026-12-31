@@ -10,4 +10,5 @@ module Glyphs {
     const WIND      = "\uE3DD";  // wind
     const HEART     = "\uE87D";  // heart rate
     const BATTERY   = "\uE1A4";  // battery
+    const STEPS     = "\uE61A";  // footprints / steps
 }

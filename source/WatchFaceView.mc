@@ -1,12 +1,14 @@
-//! Noir — a dark, "quiet luxury" digital watch face for the Forerunner 570.
+//! Noir — a contemporary, "quiet luxury" digital watch face for the
+//! Forerunner 570. Dark face, champagne-gold accents, generous negative
+//! space: office-appropriate, gym-appropriate.
 //!
-//! Layout (390x390, centre 195,195; the step ring sits at r184 and every
-//! element stays inside it):
-//!   - top:        date + day of week
-//!   - centre:     12-hour Cinzel time (112 px), seconds + SEC cue tucked
-//!                 under it
-//!   - sub-centre: "8,240 / 10,000 STEPS" on one line
-//!   - bottom:     heart + HR · weather icon + °C · battery icon + level
+//! All positions scale with the display (s = screen / 390), so the layout
+//! holds on both the 390x390 and 454x454 panels; font sizes are fixed.
+//!   - top:        date + day of week, small uppercase sans
+//!   - centre:     12-hour DM Sans time (112 px); seconds sit alongside
+//!                 it on the baseline, small and muted
+//!   - sub-centre: footprint icon + step count -- the ring shows progress
+//!   - bottom:     heart + HR · weather icon + degC · battery icon + level
 //!   - AOD:        dimmed time + date only (no ring, icons, or sensors)
 import Toybox.Graphics;
 import Toybox.Lang;
@@ -19,9 +21,10 @@ import Toybox.Weather;
 class WatchFaceView extends WatchUi.WatchFace {
 
     var isLowPower = false;  // true while the always-on (dim) face is showing
-    var cx = 0;              // centre 195
-    var cy = 0;              // centre 195
-    var screen = 0;          // min(bounding width, height) -- 390
+    var cx = 0;              // centre x
+    var cy = 0;              // centre y
+    var screen = 390;        // min(bounding width, height)
+    var s = 1.0;             // layout scale factor (screen / 390)
 
     // day_of_week is 1=Sun..7=Sat, month is 1..12
     var dowNames = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
@@ -36,6 +39,7 @@ class WatchFaceView extends WatchUi.WatchFace {
         cx = dc.getWidth() / 2;
         cy = dc.getHeight() / 2;
         screen = dc.getWidth() < dc.getHeight() ? dc.getWidth() : dc.getHeight();
+        s = screen / 390.0;
     }
 
     function onShow() as Void {}
@@ -67,45 +71,47 @@ class WatchFaceView extends WatchUi.WatchFace {
 
     // -------------------------------------------------------------- full face
     function drawFull(dc as Dc, info, data) {
-        // 1) Date + day of week, top centre
+        // 1) Date + day of week, small uppercase sans at the top
         dc.setColor(Theme.SECONDARY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(cx, 64, Theme.FONT_DATE, dateText(info),
+        dc.drawText(cx, 64 * s, Theme.FONT_DATE, dateText(info),
                     Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
 
-        // 2) Step-goal ring (the only dial furniture -- no tick marks)
+        // 2) Thin champagne-gold step-progress ring
         drawStepRing(dc, data);
 
-        // 3) Main time, 12-hour
-        var timeText = twelveHour(info.hour).format("%d")
-                       + ":" + info.min.format("%02d");
-        dc.setColor(Theme.PRIMARY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(cx, 150, Theme.FONT_TIME, timeText,
-                    Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        // 3) Time block: big HH:MM with muted seconds on its baseline
+        drawTime(dc, info);
 
-        // 4) Seconds + SEC cue, tucked directly under the time
-        var secText = info.sec.format("%02d");
-        var secW = dc.getTextWidthInPixels(secText, Theme.FONT_SMALL);
-        var cueW = dc.getTextWidthInPixels("SEC", Theme.FONT_SMALL);
-        var secGap = 6;
-        var secStart = cx - (secW + secGap + cueW) / 2;
-        dc.setColor(Theme.SECONDARY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(secStart, 220, Theme.FONT_SMALL, secText,
-                    Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
-        dc.setColor(Theme.DIM, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(secStart + secW + secGap, 220, Theme.FONT_SMALL, "SEC",
-                    Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
-
-        // 5) Steps count + STEPS caption
+        // 4) Footprint icon + step count (the ring carries the progress)
         drawSteps(dc, data);
 
-        // 6) Bottom row: heart + HR · weather icon + °C · battery icon + level
+        // 5) Bottom row: heart + HR · weather + degC · battery + level
         drawBottomRow(dc, data);
+    }
+
+    // ------------------------------------------------------------- time block
+    function drawTime(dc as Dc, info) {
+        var timeY = 150 * s;
+        var timeText = twelveHour(info.hour).format("%d")
+                       + ":" + info.min.format("%02d");
+        var timeW = dc.getTextWidthInPixels(timeText, Theme.FONT_TIME);
+
+        dc.setColor(Theme.PRIMARY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(cx, timeY, Theme.FONT_TIME, timeText,
+                    Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+
+        // Seconds: smaller, muted, sitting on the time baseline just right
+        // of the minutes. The 33px offset aligns the two baselines.
+        dc.setColor(Theme.SECONDARY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(cx + timeW / 2 + 6 * s, timeY + 33, Theme.FONT_SMALL,
+                    info.sec.format("%02d"),
+                    Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 
     // ------------------------------------------------------------ step ring
     function drawStepRing(dc as Dc, data) {
-        var r = 184;
-        dc.setPenWidth(3);
+        var r = 184 * s;
+        dc.setPenWidth(2);
         dc.setColor(Theme.TRACK, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(cx, cy, r);
 
@@ -125,57 +131,38 @@ class WatchFaceView extends WatchUi.WatchFace {
             // Full ring: an arc with start == end would draw nothing.
             dc.drawCircle(cx, cy, r);
         } else if (sweep > 0) {
-            // 0deg = 3 o'clock, so start at 90deg (12 o'clock) and sweep
+            // 0deg = 3 o'clock; start at 90deg (12 o'clock) and sweep
             // clockwise so the ring fills like a clock.
             dc.drawArc(cx, cy, r, Graphics.ARC_CLOCKWISE, 90, 90 - sweep);
         }
         dc.setPenWidth(1);
     }
 
-    // ------------------------------------------------------------ steps line
-    // "8,240 / 10,000 STEPS" -- count (primary), gold slash, goal and
-    // caption (secondary), all on one line so nothing floats between the
-    // time zone and the complications row.
+    // ------------------------------------------------ footprint + step count
     function drawSteps(dc as Dc, data) {
         var steps = data[:steps];
         var goal  = data[:stepGoal];
         if (steps == null || goal == null || steps <= 0 || goal <= 0) {
             return;
         }
+
+        var y = 252 * s;
         var stepsStr = comma(steps as Number);
-        var goalStr  = comma(goal as Number);
+        var iconW = dc.getTextWidthInPixels(Glyphs.STEPS, Theme.FONT_ICON);
+        var gap = 5 * s;
+        var valueW = dc.getTextWidthInPixels(stepsStr, Theme.FONT_DATE);
+        var startX = cx - (iconW + gap + valueW) / 2;
 
-        var y = 252;
-        var gap1 = 8;
-        var gap2 = 6;
-        var gap3 = 10;
-        var stepsW = dc.getTextWidthInPixels(stepsStr, Theme.FONT_SMALL);
-        var slashW = dc.getTextWidthInPixels("/", Theme.FONT_SMALL);
-        var goalW  = dc.getTextWidthInPixels(goalStr, Theme.FONT_SMALL);
-        var labelW = dc.getTextWidthInPixels("STEPS", Theme.FONT_SMALL);
-        var totalW = stepsW + gap1 + slashW + gap2 + goalW + gap3 + labelW;
-        var x = cx - totalW / 2;
-
-        dc.setColor(Theme.PRIMARY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x, y, Theme.FONT_SMALL, stepsStr,
-                    Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
-        x = x + stepsW + gap1;
         dc.setColor(Theme.ACCENT, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x, y, Theme.FONT_SMALL, "/",
+        dc.drawText(startX, y - 2, Theme.FONT_ICON, Glyphs.STEPS,
                     Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
-        x = x + slashW + gap2;
-        dc.setColor(Theme.SECONDARY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x, y, Theme.FONT_SMALL, goalStr,
-                    Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
-        x = x + goalW + gap3;
-        dc.drawText(x, y, Theme.FONT_SMALL, "STEPS",
+        dc.setColor(Theme.PRIMARY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(startX + iconW + gap, y, Theme.FONT_DATE, stepsStr,
                     Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 
     // ------------------------------------------------------------ bottom row
-    // Three icon+value clusters in the style of the stock faces: a small gold
-    // line icon carries the meaning, the value sits next to it. All three are
-    // laid out with equal gaps and centred on the face as one group.
+    // Three icon+value clusters, evenly spaced and centred as one group.
     function drawBottomRow(dc as Dc, data) {
         var hr = data[:hr];
         var hrText = hr != null ? (hr as Number).format("%d") : "--";
@@ -186,8 +173,8 @@ class WatchFaceView extends WatchUi.WatchFace {
         var battText = batt != null ? (batt as Number).format("%d") : "--";
 
         var iconW = 28;  // IconFont advance
-        var gapToValue = 8;
-        var gapCluster = 20;
+        var gapToValue = 8 * s;
+        var gapCluster = 14 * s;
         var w1 = iconW + gapToValue
                  + dc.getTextWidthInPixels(hrText, Theme.FONT_DATE);
         var w2 = iconW + gapToValue
@@ -200,19 +187,24 @@ class WatchFaceView extends WatchUi.WatchFace {
         var x2 = x1 + w1 / 2.0 + gapCluster + w2 / 2.0;
         var x3 = x2 + w2 / 2.0 + gapCluster + w3 / 2.0;
 
+        // optical centering: the wider sun/degC cluster skews the row's
+        // perceived axis, so shift the row right and the centre a touch more
+        x1 = x1 + 6 * s;
+        x2 = x2 + 8 * s;
+        x3 = x3 + 6 * s;
+
         drawIconValue(dc, x1, Glyphs.HEART, hrText);
         drawIconValue(dc, x2, conditionIcon(data[:condition]), tempText);
         drawIconValue(dc, x3, Glyphs.BATTERY, battText);
     }
 
-    //! One icon+value cluster centred horizontally on x, at y for the value.
-    //! The icon is gold, drawn 2px higher so its optical centre lines up
-    //! with the numerals; the value is primary.
+    //! One icon+value cluster centred horizontally on x; the value sits at y,
+    //! the gold icon 2px higher so its optical centre lines up.
     function drawIconValue(dc as Dc, x as Number, icon, value) {
-        var y = 300;
+        var y = 314 * s;
         var valueW = dc.getTextWidthInPixels(value, Theme.FONT_DATE);
         var iconW = 0;
-        var gap = 8;
+        var gap = 8 * s;
         if (icon != null) {
             iconW = dc.getTextWidthInPixels(icon, Theme.FONT_ICON);
         }
@@ -235,9 +227,9 @@ class WatchFaceView extends WatchUi.WatchFace {
                        + ":" + info.min.format("%02d");
 
         dc.setColor(Theme.DIM, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(cx, cy - 14, Theme.FONT_TIME, timeText,
+        dc.drawText(cx, cy - 14 * s, Theme.FONT_TIME, timeText,
                     Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-        dc.drawText(cx, cy + 70, Theme.FONT_DATE, dateText(info),
+        dc.drawText(cx, cy + 70 * s, Theme.FONT_DATE, dateText(info),
                     Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 
