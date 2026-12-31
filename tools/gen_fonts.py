@@ -2,24 +2,27 @@
 """Regenerate the Noir watch-face fonts (BMFont .fnt + PNG sheets).
 
 Fonts produced:
-  - time.fnt    -- Cinzel digits + ":" at 112 px (large display time)
-  - date.fnt    -- Cinzel caps/digits/punctuation at 32 px (date, values)
+  - time.fnt    -- Cinzel digits + ":" at 104 px (large display time)
+  - date.fnt    -- Cinzel caps/digits/punctuation at 26 px (date, values)
   - small.fnt   -- Cinzel alphabet at 22 px (seconds, steps, labels)
-  - weather.fnt -- thin-line weather icons at 30 px, rendered from the
-                   Material Icons font (Apache License 2.0)
+  - icons.fnt   -- bespoke thin-line icons at 28 px, drawn here with the
+                   same 2 px stroke language as the dial ring and ticks:
+                   sun / partly / cloud / rain / snow / storm / wind /
+                   heart / battery
 
 Output is the AngelCode BMFont text format plus one sprite-sheet PNG per font,
 which the Connect IQ resource compiler accepts via resources/fonts/fonts.xml
-(also produced here, together with source/WeatherIcons.mc so the glyph
-codepoints never drift between the font binary and the watch code).
+(also produced here, together with source/Glyphs.mc so the glyph codepoints
+never drift between the font binary and the watch code).
 
-Pipeline: knock every glyph out at a high supersample factor, centre the ink
-vertically so all glyphs share a visual centre line, then downsample with
+Text pipeline: knock every glyph out at a high supersample factor, centre the
+ink vertically so all glyphs share a visual centre line, then downsample with
 LANCZOS for crisp anti-aliased edges.
 
 Usage:  python tools/gen_fonts.py
 """
 import argparse
+import math
 import os
 import urllib.request
 
@@ -30,18 +33,6 @@ CINZEL_VAR_URL = (
 )
 CINZEL_OFL_URL = "https://github.com/google/fonts/raw/main/ofl/cinzel/OFL.txt"
 
-MATERIAL_FONT_URLS = [
-    "https://cdn.jsdelivr.net/npm/material-design-icons@3.0.1/iconfont/MaterialIcons-Regular.ttf",
-    "https://raw.githubusercontent.com/google/material-design-icons/master/font/MaterialIcons-Regular.ttf",
-    "https://raw.githubusercontent.com/google/fonts/main/ofl/materialicons/MaterialIcons-Regular.ttf",
-]
-MATERIAL_CODEPOINTS_URL = (
-    "https://cdn.jsdelivr.net/npm/material-design-icons@3.0.1/iconfont/codepoints"
-)
-MATERIAL_LICENSE_URL = (
-    "https://raw.githubusercontent.com/google/material-design-icons/master/LICENSE"
-)
-
 OUT = "resources/fonts"
 TOOLS = "tools"
 SRC = "source"
@@ -50,77 +41,54 @@ SRC = "source"
 CHARS_TIME = "0123456789:"
 CHARS_TEXT = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 \u00B7/:.,%\u00B0"
 
-# Weather glyphs (Material Icons ligature names -> constant names used by the
-# watch code). Order here defines the emoji ordering in source/WeatherIcons.mc.
-ICONS = [
-    ("SUN", "wb_sunny"),
-    ("PARTLY", "wb_cloudy"),
-    ("CLOUD", "cloud_queue"),
-    ("RAIN", "grain"),
-    ("SNOW", "ac_unit"),
-    ("STORM", "flash_on"),
-    ("WIND", "filter_drama"),
-]
-ICON_SIZE = 30
-
 SIZES = {
     "time":  (112, CHARS_TIME, "Cinzel"),
-    "date":  (32,  CHARS_TEXT, "CinzelDate"),
+    "date":  (26,  CHARS_TEXT, "CinzelDate"),
     "small": (22,  CHARS_TEXT, "CinzelSmall"),
 }
 
+# Icon glyphs: (module constant, private-use codepoint, tl;dr comment).
+# Codepoints are free choices; they only need to match source/Glyphs.mc.
+ICON_LIST = [
+    ("SUN",     0xE430, "clear sky"),
+    ("PARTLY",  0xE42D, "partly cloudy"),
+    ("CLOUD",   0xE2C2, "cloudy"),
+    ("RAIN",    0xE3EA, "rain"),
+    ("SNOW",    0xEB3B, "snow"),
+    ("STORM",   0xE3E7, "thunderstorms"),
+    ("WIND",    0xE3DD, "wind"),
+    ("HEART",   0xE87D, "heart rate"),
+    ("BATTERY", 0xE1A4, "battery"),
+]
+
+ICON_CELL = 28          # square cell per glyph (advance = cell size)
+ICON_STROKE = 2         # matches the ring/ticks stroke language
 GAP = 2
-B = (0, 0, 0)        # black background -> transparent after channel mapping
-W = (255, 255, 255)  # white ink
-
-
-def download(urls, dest):
-    """Try a list of URLs until one works."""
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    if not os.path.exists(dest):
-        last = None
-        for url in urls if isinstance(urls, list) else [urls]:
-            try:
-                urllib.request.urlretrieve(url, dest)
-                print(f"Downloaded {url}")
-                return dest
-            except Exception as exc:  # noqa: BLE001
-                last = exc
-        raise SystemExit(f"Download failed ({dest}): {last}")
-    return dest
+B = (0, 0, 0)           # black background -> transparent after channel mapping
+W = (255, 255, 255)     # white ink
 
 
 def ensure_cinzel(weight=500):
     """Download the Cinzel variable font and pin the requested weight."""
-    raw = download([CINZEL_VAR_URL], os.path.join(TOOLS, "cinzel-var.ttf"))
+    os.makedirs(TOOLS, exist_ok=True)
     static = os.path.join(TOOLS, f"cinzel-{weight}.ttf")
-    if not os.path.exists(static):
-        from fontTools.ttLib import TTFont
-        from fontTools.varLib.instancer import instantiateVariableFont
+    if os.path.exists(static):
+        return static
 
-        print(f"Instantiating Cinzel wght={weight} ...")
-        vf = TTFont(raw)
-        static_font = instantiateVariableFont(vf, {"wght": weight})
-        static_font.save(static)
+    raw = os.path.join(TOOLS, "cinzel-var.ttf")
+    if not os.path.exists(raw):
+        print(f"Downloading Cinzel (OFL 1.1) {CINZEL_VAR_URL}")
+        urllib.request.urlretrieve(CINZEL_VAR_URL, raw)
+        print(f"  saved {raw} ({os.path.getsize(raw) // 1024} KB)")
+
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib.instancer import instantiateVariableFont
+
+    print(f"Instantiating Cinzel wght={weight} ...")
+    vf = TTFont(raw)
+    static_font = instantiateVariableFont(vf, {"wght": weight})
+    static_font.save(static)
     return static
-
-
-def ensure_material():
-    font = download(MATERIAL_FONT_URLS, os.path.join(TOOLS, "MaterialIcons-Regular.ttf"))
-    cps = download([MATERIAL_CODEPOINTS_URL], os.path.join(TOOLS, "codepoints.txt"))
-    return font, cps
-
-
-def load_codepoints(path):
-    mapping = {}
-    with open(path, encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line or " " not in line:
-                continue
-            name, cp = line.split(None, 1)
-            mapping[name] = int(cp, 16)
-    return mapping
 
 
 def check_coverage(font_path, chars):
@@ -199,26 +167,253 @@ def build_sheet(chars, size_px, out, name, face, font_path):
     print(f"  {name}.fnt ({len(x_positions)} glyphs)")
 
 
-def build_weather(material_font, codepoints_file):
-    cps = load_codepoints(codepoints_file)
-    missing = [name for _, name in ICONS if name not in cps]
-    if missing:
-        raise SystemExit(f"Material Icons lacks: {missing}")
+# --------------------------------------------------------------- icon drawing
+# Each icon is a hand-drawn thin-line glyph (2 px stroke) in a square cell,
+# so the whole family shares one visual language with the gold ring.
+#
+# Technique: shapes are drawn FILLED on a supersampled mask, the silhouette's
+# edge is extracted (FIND_EDGES) and dilated to the desired stroke, then
+# downsampled for anti-aliased ink. Cloud puffs therefore union into one
+# clean contour with no internal seams.
 
-    chars = "".join(chr(cps[name]) for _, name in ICONS)
-    print(f"Building weather icons ({ICON_SIZE}px) ...")
-    check_coverage(material_font, chars)
-    build_sheet(chars, ICON_SIZE, OUT, "weather", "WeatherIcons", material_font)
+from PIL import ImageFilter  # noqa: E402
 
-    os.makedirs(SRC, exist_ok=True)
-    with open(os.path.join(SRC, "WeatherIcons.mc"), "w", encoding="utf-8") as fh:
+ICON_SS = 4                      # supersample factor for icon rendering
+ICON_STROKE_TOTAL = 2 * ICON_SS  # target 2 device px
+
+
+def icon_canvas():
+    img = Image.new("RGB", (ICON_CELL, ICON_CELL), B)
+    return img
+
+
+def icon_mask():
+    return Image.new("L", (ICON_CELL * ICON_SS, ICON_CELL * ICON_SS), 0)
+
+
+def stamp(img, draw_fn):
+    """Draw draw_fn filled on a supersampled mask, then burn its dilated
+    outline into the RGB canvas as anti-aliased white ink.
+
+    Dilation uses a Gaussian blur + threshold rather than MaxFilter, so the
+    stroke grows with a round kernel (no square faceting on circles)."""
+    mask = icon_mask()
+    draw_fn(ImageDraw.Draw(mask), ICON_SS)
+
+    edges = mask.filter(ImageFilter.FIND_EDGES)
+    blurred = edges.filter(ImageFilter.GaussianBlur(ICON_STROKE_TOTAL / 2))
+    thick = blurred.point(lambda v: 255 if v >= 14 else 0)
+    aa = thick.resize((ICON_CELL, ICON_CELL), Image.LANCZOS)
+
+    ink = Image.new("RGB", (ICON_CELL, ICON_CELL), W)
+    img.paste(ink, (0, 0), aa)
+
+
+def m_line(md, s, pts):
+    md.line([(s * x, s * y) for x, y in pts], fill=255, width=s)
+
+
+def m_ring(md, s, cx, cy, r):
+    md.ellipse((s * (cx - r), s * (cy - r), s * (cx + r), s * (cy + r)),
+               outline=255, width=s)
+
+
+def m_ring_rays(md, s, cx, cy, r1, r2, n=8, start=0.0):
+    for i in range(n):
+        a = start + i * 2 * math.pi / n
+        m_line(md, s, [(cx + r1 * math.cos(a), cy + r1 * math.sin(a)),
+                       (cx + r2 * math.cos(a), cy + r2 * math.sin(a))])
+
+
+def m_disc(md, s, cx, cy, r):
+    md.ellipse((s * (cx - r), s * (cy - r), s * (cx + r), s * (cy + r)),
+               fill=255)
+
+
+def m_cloud(md, s, left_cx, base_y, r_small, r_big, x0=None, x1=None):
+    # two puffs resting on a flat base, filled as one union; the base is
+    # inset on the left and ends flush with the right puff so the silhouette
+    # stays balanced (no squared-off shoulder)
+    right_cx = left_cx + 5 + max(0, r_big - r_small)
+    if x0 is None:
+        x0 = left_cx - r_small + 1.5
+    if x1 is None:
+        x1 = right_cx + r_big - 0.5
+    m_disc(md, s, left_cx, base_y - r_small, r_small)
+    m_disc(md, s, right_cx, base_y - r_big, r_big)
+    md.rectangle((s * x0, s * (base_y - 2), s * x1, s * (base_y + 1)),
+                 fill=255)
+
+
+def m_bezier_pts(p0, c0, c1, p1, n=16):
+    pts = []
+    for i in range(n + 1):
+        t = i / float(n)
+        mt = 1 - t
+        pts.append((
+            mt**3 * p0[0] + 3 * mt**2 * t * c0[0]
+            + 3 * mt * t**2 * c1[0] + t**3 * p1[0],
+            mt**3 * p0[1] + 3 * mt**2 * t * c0[1]
+            + 3 * mt * t**2 * c1[1] + t**3 * p1[1],
+        ))
+    return pts
+
+
+def m_quad_pts(p0, c, p1, n=10):
+    pts = []
+    for i in range(n + 1):
+        t = i / float(n)
+        mt = 1 - t
+        pts.append((
+            mt**2 * p0[0] + 2 * mt * t * c[0] + t**2 * p1[0],
+            mt**2 * p0[1] + 2 * mt * t * c[1] + t**2 * p1[1],
+        ))
+    return pts
+
+
+def draw_sun(d):
+    def f(md, s):
+        m_ring(md, s, 14, 14, 5)
+        m_ring_rays(md, s, 14, 14, 8.5, 11.5)
+    stamp(d, f)
+
+
+def draw_partly(d):
+    def f(md, s):
+        # small sun, clear of the cloud (no overlapping rays -> no fused spur)
+        cx, cy, r = 6.5, 8, 3
+        m_ring(md, s, cx, cy, r)
+        m_line(md, s, [(cx, cy - r), (cx, cy - r - 2.5)])            # up
+        m_line(md, s, [(cx - r, cy), (cx - r - 2.5, cy)])            # left
+        m_line(md, s, [(cx - 0.707 * r, cy - 0.707 * r),
+                       (cx - 0.707 * (r + 2.5), cy - 0.707 * (r + 2.5))])
+        m_cloud(md, s, 13, 20.5, 4, 5)  # cloud under/right of the sun
+    stamp(d, f)
+
+
+def draw_cloud(d):
+    def f(md, s):
+        m_cloud(md, s, 9, 21.5, 5, 6)
+    stamp(d, f)
+
+
+def draw_rain(d):
+    def f(md, s):
+        m_cloud(md, s, 9, 18, 4.5, 5.5)
+        m_line(md, s, [(8.5, 20.5), (7, 25.5)])
+        m_line(md, s, [(13, 20.5), (11.5, 25.5)])
+        m_line(md, s, [(17.5, 20.5), (16, 25.5)])
+    stamp(d, f)
+
+
+def draw_snow(d):
+    def f(md, s):
+        m_cloud(md, s, 9, 18, 4.5, 5.5)
+        cx, cy, r = 13.5, 23, 4.25
+        for i in range(3):
+            a = math.pi / 6 + i * math.pi / 3  # no straight-vertical arm
+            m_line(md, s, [(cx - r * math.cos(a), cy - r * math.sin(a)),
+                           (cx + r * math.cos(a), cy + r * math.sin(a))])
+    stamp(d, f)
+
+
+def draw_storm(d):
+    def f(md, s):
+        m_cloud(md, s, 9, 18, 4.5, 5.5)
+        # bolt hangs just below the cloud with a small clean gap
+        m_line(md, s, [(16.5, 20), (12, 23), (15.5, 23), (11.5, 26.5)])
+    stamp(d, f)
+
+
+def draw_wind(d):
+    def f(md, s):
+        # three S-curves, staggered length and phase, growing amplitude
+        top = m_quad_pts((4, 8), (9, 4), (15, 8))
+        top += m_quad_pts((15, 8), (21, 12), (24, 8))[1:]
+        mid = m_quad_pts((5, 14), (10, 11.5), (16, 14))
+        mid += m_quad_pts((16, 14), (21.5, 16.5), (24, 14))[1:]
+        low = m_quad_pts((6, 20), (12.5, 18.5), (20, 20))[0:9]
+        low += m_quad_pts((20, 20), (24, 21), (25.5, 20))[1:]
+        for pts in (top, mid, low):
+            m_line(md, s, pts)
+    stamp(d, f)
+
+
+def draw_heart(d):
+    def f(md, s):
+        pts = m_bezier_pts((14, 10.5), (9.5, 4.5), (4, 7.5), (4, 12.5))
+        pts += m_bezier_pts((4, 12.5), (4, 17.5), (8.5, 22), (14, 25.5))[1:]
+        pts += m_bezier_pts((14, 25.5), (19.5, 22), (24, 17.5), (24, 12.5))[1:]
+        pts += m_bezier_pts((24, 12.5), (24, 7.5), (18.5, 4.5), (14, 10.5))[1:]
+        m_line(md, s, pts)
+    stamp(d, f)
+
+
+def draw_battery(d):
+    def f(md, s):
+        # open body + open terminal nub (outline only, like the heart) with
+        # one thin filled charge bar -- keeps the optical weight near the
+        # other line icons instead of reading as a solid slug
+        md.rounded_rectangle((3 * s, 8.5 * s, 21 * s, 19.5 * s), radius=3 * s,
+                             outline=255, width=s)
+        md.rounded_rectangle((21.8 * s, 11 * s, 24.8 * s, 17 * s),
+                             radius=1.2 * s, outline=255, width=s)
+        md.rectangle((6 * s, 11.5 * s, 8 * s, 16.5 * s), fill=255)
+    stamp(d, f)
+
+
+ICON_DRAWERS = {
+    "SUN": draw_sun,
+    "PARTLY": draw_partly,
+    "CLOUD": draw_cloud,
+    "RAIN": draw_rain,
+    "SNOW": draw_snow,
+    "STORM": draw_storm,
+    "WIND": draw_wind,
+    "HEART": draw_heart,
+    "BATTERY": draw_battery,
+}
+
+
+def build_icon_sheet():
+    count = len(ICON_LIST)
+    sheet_w = count * ICON_CELL
+    sheet = Image.new("RGB", (sheet_w, ICON_CELL), B)
+    for i, (key, _cp, _note) in enumerate(ICON_LIST):
+        cell = icon_canvas()
+        ICON_DRAWERS[key](cell)
+        sheet.paste(cell, (i * ICON_CELL, 0))
+
+    png_name = "icons_0.png"
+    sheet.save(os.path.join(OUT, png_name))
+    print(f"  {png_name}: {sheet_w}x{ICON_CELL}")
+
+    lines = [
+        f'info face="Icons" size={ICON_CELL} bold=0 italic=0 charset="" '
+        f"unicode=1 stretchH=100 aa=1 padding=0,0,0,0 spacing=0,0 outline=0",
+        f"common lineHeight={ICON_CELL} base={ICON_CELL} scaleW={sheet_w} "
+        f"scaleH={ICON_CELL} pages=1 packed=0",
+        f'page id=0 file="{png_name}"',
+        f"chars count={count}",
+    ]
+    for i, (_key, cp, _note) in enumerate(ICON_LIST):
+        lines.append(
+            f"char id={cp} x={i * ICON_CELL} y=0 width={ICON_CELL} "
+            f"height={ICON_CELL} xoffset=0 yoffset=0 xadvance={ICON_CELL} "
+            f"page=0 chnl=15"
+        )
+    with open(os.path.join(OUT, "icons.fnt"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    print(f"  icons.fnt ({count} glyphs)")
+
+    with open(os.path.join(SRC, "Glyphs.mc"), "w", encoding="utf-8") as fh:
         fh.write("//! AUTO-GENERATED by tools/gen_fonts.py -- do not hand-edit.\n")
-        fh.write("//! Weather glyphs rendered from Material Icons (Apache License 2.0).\n")
-        fh.write("module WeatherIcons {\n")
-        for key, name in ICONS:
-            fh.write(f'    const {key:7} = "\\u{cps[name]:04X}";  // {name}\n')
+        fh.write("//! Bespoke line glyphs: weather + heart + battery.\n")
+        fh.write("module Glyphs {\n")
+        for key, cp, note in ICON_LIST:
+            fh.write(f'    const {key:9} = "\\u{cp:04X}";  // {note}\n')
         fh.write("}\n")
-    print("  source/WeatherIcons.mc")
+    print("  source/Glyphs.mc")
 
 
 def fonts_xml(entries):
@@ -241,24 +436,23 @@ def main():
         print(f"Building {name} ({size}px) ...")
         build_sheet(chars, size, OUT, name, face, cinzel)
 
-    material, codepoints = ensure_material()
-    build_weather(material, codepoints)
+    print(f"Building bespoke line icons ({ICON_CELL}px cells) ...")
+    build_icon_sheet()
 
     with open(os.path.join(OUT, "fonts.xml"), "w", encoding="utf-8") as fh:
         fh.write(fonts_xml([
-            ("TimeFont",    "time.fnt",    CHARS_TIME),
-            ("DateFont",    "date.fnt",    None),
-            ("SmallFont",   "small.fnt",   None),
-            ("WeatherFont", "weather.fnt", None),
+            ("TimeFont",  "time.fnt",  CHARS_TIME),
+            ("DateFont",  "date.fnt",  None),
+            ("SmallFont", "small.fnt", None),
+            ("IconFont",  "icons.fnt", None),
         ]))
     print("Wrote resources/fonts/fonts.xml")
 
-    for url, dest in [
-        (CINZEL_OFL_URL, os.path.join(OUT, "OFL-Cinzel.txt")),
-        (MATERIAL_LICENSE_URL, os.path.join(OUT, "LICENSE-Material-Icons.txt")),
-    ]:
-        download([url], dest)
-    print("Licenses in resources/fonts/")
+    ofl_path = os.path.join(OUT, "OFL-Cinzel.txt")
+    if not os.path.exists(ofl_path):
+        print("Downloading Cinzel license ...")
+        urllib.request.urlretrieve(CINZEL_OFL_URL, ofl_path)
+    print(f"License: {ofl_path}")
 
 
 if __name__ == "__main__":

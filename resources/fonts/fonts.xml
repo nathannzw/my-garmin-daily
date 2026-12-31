@@ -3,6 +3,6 @@
         <font id="TimeFont" filename="time.fnt" antialias="true" filter="0123456789:" />
         <font id="DateFont" filename="date.fnt" antialias="true" />
         <font id="SmallFont" filename="small.fnt" antialias="true" />
-        <font id="WeatherFont" filename="weather.fnt" antialias="true" />
+        <font id="IconFont" filename="icons.fnt" antialias="true" />
     </fonts>
 </resources>

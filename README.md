@@ -7,12 +7,11 @@ A clean, classy everyday watch face for the **Garmin Forerunner 570 (42mm)** —
 ## The face
 
 - **Big custom-typeface time** — Cinzel (a Trajan-style classical serif) drawn 112 px tall, bundled as a real Connect IQ font — no generic built-in digits
-- **12-hour time** with seconds and a gold AM/PM (awake mode)
-- **Date + day of week** along the top with a small gold detail dash
-- **Fine minute track** — 60 ticks, longer and gold every 5 minutes, anchoring the dial like a proper watch
-- **Steps** — thin gold progress ring plus the actual count: `8,240 / 10,000`
-- **Weather, stock-face style** — a small gold line-icon (sun / partly cloudy / cloud / rain / snow / storm / wind) next to the °C from your paired phone, no API key
-- **Heart rate** with a gold zone-indicator dash, and **battery %** to complete the row
+- **12-hour time** with a `45 SEC` seconds line tucked right under the hours
+- **Date + day of week** along the top: `THU · DEC 31`
+- **Steps** — a thin gold progress ring around the dial plus the actual count on the face: `8,240 / 10,000 STEPS`
+- **Weather, stock-face style** — a gold condition icon (sun / partly cloudy / cloud / rain / snow / storm / wind) next to the °C from your paired phone, no API key
+- **Heart rate** with a gold heart icon, and **battery** with a gold battery icon — one clean icon row across the bottom
 - **Always-on display** — a dim variant with only time + date, easy on the battery
 - **Never crashes on missing data** — every sensor falls back to a quiet `--`
 
@@ -22,11 +21,10 @@ A clean, classy everyday watch face for the **Garmin Forerunner 570 (42mm)** —
 |-------------|-----------|-------------------------------------------------|
 | Background  | `#0A0A0C` | full-screen fill                                 |
 | Primary     | `#EAE8E3` | time + key values                                |
-| Secondary   | `#9A968C` | date, labels, goal count                         |
-| Gold accent | `#C9A96A` | ring, ticks, icons, AM/PM, details               |
-| Ring track  | `#2A2A2E` | un-filled step ring                              |
-| Ticks       | `#35353C` | minute track                                     |
-| Dim (AOD)   | `#6E6C66` | always-on time/date                              |
+| Secondary   | `#9A968C` | date, seconds, goal count                        |
+| Dim         | `#6E6C66` | always-on text, tertiary labels (`SEC`)          |
+| Gold accent | `#C9A96A` | ring, icons, slash, details                      |
+| Ring track  | `#3A3A42` | un-filled portion of the step ring               |
 
 ## Project layout
 
@@ -39,9 +37,9 @@ my-garmin-daily/
 │   ├── fonts/                 # generated BMFonts + licenses
 │   │   ├── fonts.xml
 │   │   ├── time.fnt/.png      # Cinzel 112 px digits
-│   │   ├── date.fnt/.png      # Cinzel 32 px caps/digits
+│   │   ├── date.fnt/.png      # Cinzel 26 px caps/digits
 │   │   ├── small.fnt/.png     # Cinzel 22 px
-│   │   └── weather.fnt/.png   # weather icons (Material Icons)
+│   │   └── icons.fnt/.png     # bespoke line icons (weather, heart, battery)
 │   └── drawables/
 │       ├── drawables.xml
 │       └── launcher_icon.png
@@ -49,26 +47,20 @@ my-garmin-daily/
 │   ├── WatchFaceApp.mc        # entry point
 │   ├── WatchFaceView.mc       # lifecycle + drawing
 │   ├── Theme.mc               # palette + font constants
-│   ├── WeatherIcons.mc        # generated icon codepoint map
+│   ├── Glyphs.mc              # generated icon codepoint map
 │   └── Data.mc                # throttled sensor reads
 ├── tools/
-│   ├── gen_fonts.py           # regenerates all fonts (BMFont pipeline)
-│   └── preview.py             # regenerates the README image + icon
+│   ├── gen_fonts.py           # regenerates all fonts + icons
+│   └── preview.py             # regenerates the README image + launcher icon
 └── assets/preview.png         # design preview
 ```
 
-## Fonts
+## Fonts & icons
 
-All type is bundled as AngelCode BMFont sheets, so the watch gets a genuinely
-custom look instead of the stock Connect IQ faces:
+- **Cinzel** (SIL OFL 1.1) is bundled as AngelCode BMFont sheets — see `resources/fonts/OFL-Cinzel.txt`
+- The **nine line icons** (weather conditions, heart, battery) are drawn by `tools/gen_fonts.py` in the same 2 px gold-line language as the progress ring, so the whole face shares one visual system — no stock icon sets
 
-- **Cinzel** (SIL OFL 1.1) for digits, date, labels — see `resources/fonts/OFL-Cinzel.txt`
-- **Material Icons** weather glyphs (Apache 2.0) — see `resources/fonts/LICENSE-Material-Icons.txt`
-
-`python tools/gen_fonts.py` rebuilds everything (downloads the source fonts,
-supersamples, downsamples, emits `fonts.xml` and `source/WeatherIcons.mc`).
-`python tools/preview.py` re-renders the README image directly from the same
-compiled glyph sheets, so the picture always matches the watch.
+`python tools/gen_fonts.py` rebuilds everything (downloads Cinzel, supersamples, downsamples, draws the icons, emits `fonts.xml` and `source/Glyphs.mc`). `python tools/preview.py` re-renders the README image directly from the same compiled glyph sheets, so the picture always matches the watch.
 
 ## One-time setup
 
@@ -102,6 +94,8 @@ connectiq   # launches the simulator
 
 ## Notes
 
-- AMOLED always-on uses `onEnterSleep()`/`onExitSleep()` — the dim face is time + date only (no ticks, ring, icons, or sensors)
+- AMOLED always-on uses `onEnterSleep()`/`onExitSleep()` — the dim face is time + date only (no ring, icons, or sensors)
+- The dial has no decorative tick marks — just the step progress ring, kept clean on purpose
 - Sensor reads (`ActivityMonitor`, `Weather`, `System`) are throttled to every 5 s in `Data.mc`; only the clock refreshes every second
 - Weather is `Toybox.Weather.getCurrentConditions()` — paired-phone data, metric (°C)
+- The battery icon carries the percent meaning, so the value is just `87` — no stray `%` glyph
